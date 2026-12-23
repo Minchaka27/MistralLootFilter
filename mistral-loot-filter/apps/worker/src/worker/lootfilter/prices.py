@@ -1,53 +1,117 @@
-"""poe.ninja price parsing and tier computation (pure functions).
+"""poe.ninja PoE 2 economy parsing and tier computation (pure functions).
 
-The activities fetch the JSON; this module only parses and classifies. The
-parsers are tolerant of the payload shapes poe.ninja has used over time, and
-return what they can rather than failing the whole generation on one market.
+Real endpoint shapes (verified against https://poe.ninja/docs/api):
+
+- ``GET /poe2/api/economy/leagues`` -> ``[{id, name}]``, first entry is the
+  current challenge league.
+- ``GET /poe2/api/economy/exchange/current/overview?league=..&type=Currency``
+  -> ``{core: {primary, rates, items}, lines: [{id, primaryValue}], items:
+  [{id, name}]}``. ``primaryValue`` is the value of one unit in the primary
+  reference currency; ``rates[x]`` is how many units of ``x`` one primary unit
+  buys, so ``chaos_value = primaryValue * rates["chaos"]``.
+- ``GET /poe2/api/economy/stash/current/item/overview?league=..&type=UniqueArmours``
+  -> ``{lines: [{name, baseType, primaryValue, ...}]}``, same value unit.
+
+The activities fetch and cache; this module only parses and classifies.
 """
 
 from .models import PriceInfo, TierInfo
 
-POE_NINJA_BASE = "https://poe.ninja/api/data"
+POE_NINJA_ECONOMY_BASE = "https://poe.ninja/poe2/api/economy"
+
+EXCHANGE_TYPES: tuple[str, ...] = ("Currency", "Fragments", "Essences")
+STASH_UNIQUE_TYPES: tuple[str, ...] = (
+    "UniqueWeapons",
+    "UniqueArmours",
+    "UniqueAccessories",
+    "UniqueFlasks",
+    "UniqueJewels",
+)
+
+USER_AGENT = "MistralLootFilter/0.1 (loot filter generator; github.com/Minchaka27/MistralLootFilter)"
 
 
-def _first_list(data: object, keys: tuple[str, ...]) -> list[object]:
-    if isinstance(data, dict):
-        for key in keys:
-            value = data.get(key)
-            if isinstance(value, list):
-                return value
-    return []
+def parse_leagues(data: object) -> list[str]:
+    """League ids, current challenge league first."""
+    if not isinstance(data, list):
+        return []
+    return [entry["id"] for entry in data if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
 
 
-def parse_currency_overview(data: object, league: str = "") -> list[PriceInfo]:
-    """Parse a currencyoverview-style payload into prices."""
+def _chaos_rate(data: object) -> float:
+    """How many chaos orbs one primary reference unit buys."""
+    if not isinstance(data, dict):
+        return 1.0
+    core = data.get("core")
+    if not isinstance(core, dict):
+        return 1.0
+    rates = core.get("rates")
+    if not isinstance(rates, dict):
+        return 1.0
+    rate = rates.get("chaos")
+    return float(rate) if isinstance(rate, (int, float)) and rate > 0 else 1.0
+
+
+def _names(data: object) -> dict[str, str]:
+    names: dict[str, str] = {}
+    if not isinstance(data, dict):
+        return names
+    for key in ("items",):
+        entries = data.get(key)
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("name"), str):
+                    names[entry["id"]] = entry["name"]
+    core = data.get("core")
+    if isinstance(core, dict) and isinstance(core.get("items"), list):
+        for entry in core["items"]:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("name"), str):
+                names.setdefault(entry["id"], entry["name"])
+    return names
+
+
+def parse_exchange_overview(data: object, league: str = "") -> tuple[list[PriceInfo], float]:
+    """Parse an exchange overview. Returns prices in chaos and the chaos rate."""
+    chaos_rate = _chaos_rate(data)
+    names = _names(data)
     prices: list[PriceInfo] = []
-    for line in _first_list(data, ("lines", "currencyDetails")):
+    lines = data.get("lines") if isinstance(data, dict) else None
+    if not isinstance(lines, list):
+        return prices, chaos_rate
+    for line in lines:
         if not isinstance(line, dict):
             continue
-        name = line.get("currencyTypeName") or line.get("name")
-        value = line.get("chaosEquivalent", line.get("chaosValue"))
-        if isinstance(name, str) and isinstance(value, (int, float)):
+        name = names.get(str(line.get("id")))
+        value = line.get("primaryValue")
+        if name and isinstance(value, (int, float)):
             prices.append(
-                PriceInfo(name=name, chaos_value=float(value), kind="currency", league=league)
+                PriceInfo(
+                    name=name,
+                    chaos_value=float(value) * chaos_rate,
+                    kind="currency",
+                    league=league,
+                )
             )
-    return prices
+    return prices, chaos_rate
 
 
-def parse_item_overview(data: object, league: str = "", kind: str = "unique") -> list[PriceInfo]:
-    """Parse an itemoverview-style payload (uniques, base types...)."""
+def parse_stash_item_overview(data: object, league: str = "", chaos_rate: float = 1.0) -> list[PriceInfo]:
+    """Parse a stash item overview (uniques). Values convert with the league's chaos rate."""
     prices: list[PriceInfo] = []
-    for line in _first_list(data, ("lines",)):
+    lines = data.get("lines") if isinstance(data, dict) else None
+    if not isinstance(lines, list):
+        return prices
+    for line in lines:
         if not isinstance(line, dict):
             continue
-        name = line.get("name") or line.get("baseType")
-        value = line.get("chaosValue")
+        name = line.get("name")
+        value = line.get("primaryValue")
         if isinstance(name, str) and isinstance(value, (int, float)):
             prices.append(
                 PriceInfo(
                     name=name,
-                    chaos_value=float(value),
-                    kind=kind,  # type: ignore[arg-type]
+                    chaos_value=float(value) * chaos_rate,
+                    kind="unique",
                     league=league,
                 )
             )

@@ -25,8 +25,9 @@ from worker.lootfilter.models import (
 from worker.lootfilter.prices import (
     compute_tiers,
     high_value_items,
-    parse_currency_overview,
-    parse_item_overview,
+    parse_exchange_overview,
+    parse_leagues,
+    parse_stash_item_overview,
 )
 from worker.lootfilter.syntax import parse_filter, render_plan
 from worker.lootfilter.validate import (
@@ -169,24 +170,43 @@ def test_extract_zip_rejects_empty() -> None:
         extract_zip_content(buffer.getvalue())
 
 
-def test_parse_currency_overview() -> None:
+def test_parse_leagues() -> None:
+    payload = [{"id": "Challenge", "name": "Challenge"}, {"id": "Standard", "name": "Standard"}]
+    assert parse_leagues(payload) == ["Challenge", "Standard"]
+
+
+def test_parse_exchange_overview_converts_to_chaos() -> None:
+    payload = {
+        "core": {
+            "primary": "divine",
+            "rates": {"exalted": 298.0, "chaos": 25.17},
+            "items": [{"id": "divine", "name": "Divine Orb"}],
+        },
+        "items": [{"id": "alch", "name": "Orb of Alchemy"}],
+        "lines": [
+            {"id": "alch", "primaryValue": 0.004109},
+            {"id": "divine", "primaryValue": 1},
+        ],
+    }
+    prices, chaos_rate = parse_exchange_overview(payload, league="Challenge")
+    assert chaos_rate == 25.17
+    by_name = {p.name: p for p in prices}
+    assert by_name["Orb of Alchemy"].chaos_value == pytest.approx(0.004109 * 25.17)
+    assert by_name["Divine Orb"].chaos_value == pytest.approx(25.17)
+    assert by_name["Divine Orb"].kind == "currency"
+
+
+def test_parse_stash_item_overview() -> None:
     payload = {
         "lines": [
-            {"currencyTypeName": "Divine Orb", "chaosEquivalent": 180.5},
-            {"currencyTypeName": "Chaos Orb", "chaosEquivalent": 1.0},
+            {"name": "Temporalis", "baseType": "Silk Robe", "primaryValue": 2190},
+            {"name": "Nightfall", "baseType": "Runemastered Glacial Fortress", "primaryValue": 25.0},
         ]
     }
-    prices = parse_currency_overview(payload, league="Standard")
+    prices = parse_stash_item_overview(payload, league="Challenge", chaos_rate=25.17)
     assert len(prices) == 2
-    assert prices[0].name == "Divine Orb"
-    assert prices[0].chaos_value == 180.5
-    assert prices[0].kind == "currency"
-
-
-def test_parse_item_overview() -> None:
-    payload = {"lines": [{"name": "Headhunter", "chaosValue": 1500}]}
-    prices = parse_item_overview(payload, kind="unique")
-    assert prices[0].name == "Headhunter"
+    assert prices[0].name == "Temporalis"
+    assert prices[0].chaos_value == pytest.approx(2190 * 25.17)
     assert prices[0].kind == "unique"
 
 
