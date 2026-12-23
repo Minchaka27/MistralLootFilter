@@ -245,10 +245,6 @@ export type HealthResponse = {
  */
 export type PushRequest = {
     /**
-     * Account
-     */
-    account: string;
-    /**
      * Filter Name
      */
     filter_name?: string;
@@ -262,6 +258,10 @@ export type PushRequest = {
  * PushResponse
  */
 export type PushResponse = {
+    /**
+     * Account
+     */
+    account: string;
     /**
      * Filter Id
      */

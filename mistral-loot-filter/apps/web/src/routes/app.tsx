@@ -47,7 +47,6 @@ const Home = () => {
     const [editorIssues, setEditorIssues] = useState<ValidationIssue[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
-    const [syncAccount, setSyncAccount] = useState("");
     const [syncMessage, setSyncMessage] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -118,13 +117,14 @@ const Home = () => {
         try {
             const response = await poePush({
                 body: {
-                    account: syncAccount,
                     filter_name: appName,
                     filter_text: filterText,
                 },
                 throwOnError: true,
             });
-            setSyncMessage(`${response.status}${response.filter_id ? ` (id ${response.filter_id})` : ""}`);
+            setSyncMessage(
+                `${response.status} on ${response.account}${response.filter_id ? ` (id ${response.filter_id})` : ""}`,
+            );
         } catch (cause) {
             setSyncMessage(cause instanceof Error ? cause.message : String(cause));
         }
@@ -350,15 +350,6 @@ const Home = () => {
                         <h2 className="text-xl font-semibold">{texts.sync}</h2>
                         <p className="text-xs text-neutral-500">{texts.syncHint}</p>
                         <div className="flex flex-wrap items-end gap-2">
-                            <label className="flex flex-col gap-1 text-sm">
-                                <span>{texts.syncAccount}</span>
-                                <input
-                                    type="text"
-                                    value={syncAccount}
-                                    onChange={(event) => setSyncAccount(event.target.value)}
-                                    className="rounded border border-neutral-700 bg-neutral-950 p-2"
-                                />
-                            </label>
                             <a
                                 href="/api/v1/sync/poe/authorize"
                                 className="rounded border border-neutral-700 px-4 py-2 text-sm"
@@ -368,8 +359,7 @@ const Home = () => {
                             <button
                                 type="button"
                                 onClick={onSync}
-                                disabled={!syncAccount}
-                                className="rounded bg-amber-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+                                className="rounded bg-amber-600 px-4 py-2 text-sm font-medium text-white"
                             >
                                 {texts.syncButton}
                             </button>

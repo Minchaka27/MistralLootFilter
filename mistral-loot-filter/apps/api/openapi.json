@@ -429,10 +429,6 @@
       },
       "PushRequest": {
         "properties": {
-          "account": {
-            "title": "Account",
-            "type": "string"
-          },
           "filter_name": {
             "default": "MistralLootFilter",
             "title": "Filter Name",
@@ -444,7 +440,6 @@
           }
         },
         "required": [
-          "account",
           "filter_text"
         ],
         "title": "PushRequest",
@@ -452,6 +447,10 @@
       },
       "PushResponse": {
         "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
           "filter_id": {
             "anyOf": [
               {
@@ -469,7 +468,8 @@
           }
         },
         "required": [
-          "status"
+          "status",
+          "account"
         ],
         "title": "PushResponse",
         "type": "object"

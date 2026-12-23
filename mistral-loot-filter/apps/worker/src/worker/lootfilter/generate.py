@@ -147,7 +147,11 @@ def apply_suggestions(
     suggestions: RuleSuggestions,
     high_value_names: set[str],
 ) -> tuple[FilterPlan, list[str]]:
-    """Merge LLM suggestions. High-value items can never be hidden: skipped + warning."""
+    """Merge LLM suggestions. High-value items can never be hidden: skipped + warning.
+
+    Suggested Show rules go above the Hide rules but below the deterministic
+    high-value Shows, so the model never outranks the items of value.
+    """
     warnings: list[str] = []
     existing_shows = {
         str(c.value)
@@ -156,12 +160,16 @@ def apply_suggestions(
         for c in rule.conditions
         if c.field == "BaseType"
     }
-    insert_at = 0
+    insert_at = next(
+        (index for index, rule in enumerate(plan.rules) if rule.effect == "Hide"),
+        len(plan.rules),
+    )
+    offset = 0
     for name in suggestions.show_base_types:
         if name in existing_shows:
             continue
-        plan.rules.insert(insert_at, _show_rule(name, (80, 200, 255), 38, "Suggested for this build"))
-        insert_at += 1
+        plan.rules.insert(insert_at + offset, _show_rule(name, (80, 200, 255), 38, "Suggested for this build"))
+        offset += 1
         existing_shows.add(name)
     for name in suggestions.hide_base_types:
         if name in high_value_names:
@@ -182,7 +190,8 @@ def enforce_high_value(plan: FilterPlan, high_value: list[PriceInfo]) -> FilterP
 
     Prepending wins over any Hide below it, because the game applies the first
     matching block. Runs after every merge, so the invariant holds by
-    construction, not by prompt wording.
+    construction, not by prompt wording. Items are inserted lowest value first
+    so the most valuable item ends up on top of the stack.
     """
     shown = {
         str(c.value)
@@ -192,11 +201,14 @@ def enforce_high_value(plan: FilterPlan, high_value: list[PriceInfo]) -> FilterP
         if c.field == "BaseType" and c.op == "=="
     }
     missing = [item for item in high_value if item.name not in shown]
-    for item in sorted(missing, key=lambda p: -p.chaos_value):
+    for item in sorted(missing, key=lambda p: p.chaos_value):
         tier = tier_for_value(item.chaos_value)
         color, size = (tier[1], tier[2]) if tier else ((255, 220, 0), 38)
         plan.rules.insert(0, _show_rule(item.name, color, size, "High value (invariant)"))
     return plan
+
+
+STRUCTURING_CONTENT_LIMIT = 12000
 
 
 def build_structuring_prompt(raw_content: str, locale: str) -> str:
@@ -205,7 +217,7 @@ def build_structuring_prompt(raw_content: str, locale: str) -> str:
         "You structure Path of Exile 2 build data. Extract the character class, "
         "ascendancy, level, main skills, key items (unique items or base types the "
         "build needs to function) and any notes. Answer in "
-        f"{language}. Raw content:\n\n{raw_content[:12000]}"
+        f"{language}. Raw content:\n\n{raw_content[:STRUCTURING_CONTENT_LIMIT]}"
     )
 
 

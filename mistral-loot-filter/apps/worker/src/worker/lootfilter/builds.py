@@ -26,19 +26,32 @@ KNOWN_CLASSES = (
 
 _MAX_ZIP_BYTES = 5 * 1024 * 1024
 _MAX_ENTRY_BYTES = 1024 * 1024
+_MAX_ENTRIES = 64
+_MAX_TOTAL_BYTES = 8 * 1024 * 1024
 
 
 def extract_zip_content(data: bytes) -> str:
-    """Concatenate the text and JSON entries of a build export zip."""
+    """Concatenate the text and JSON entries of a build export zip.
+
+    Bounded against zip bombs: compressed size, entry count, per-entry size and
+    total uncompressed size are all capped before anything is read.
+    """
     if len(data) > _MAX_ZIP_BYTES:
         raise ValueError("zip export too large")
     chunks: list[str] = []
+    total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for info in archive.infolist():
-            if info.is_dir() or info.file_size > _MAX_ENTRY_BYTES:
+        entries = [info for info in archive.infolist() if not info.is_dir()]
+        if len(entries) > _MAX_ENTRIES:
+            raise ValueError(f"zip export has too many entries ({len(entries)} > {_MAX_ENTRIES})")
+        for info in entries:
+            if info.file_size > _MAX_ENTRY_BYTES:
                 continue
             if not info.filename.endswith((".json", ".txt", ".html", ".xml", ".csv")):
                 continue
+            total += info.file_size
+            if total > _MAX_TOTAL_BYTES:
+                raise ValueError("zip export uncompresses to too much data")
             chunks.append(archive.read(info).decode("utf-8", errors="replace"))
     if not chunks:
         raise ValueError("no readable entry in the zip export")

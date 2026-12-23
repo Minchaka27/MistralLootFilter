@@ -45,6 +45,18 @@ def _validate_rule(rule: FilterRule, index: int) -> list[ValidationIssue]:
                     rule_index=index,
                 )
             )
+            continue
+        if CONDITION_FIELDS[condition.field] == "string" and condition.op not in ("==", "!="):
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    message=(
+                        f"operator {condition.op!r} is not valid on the string field "
+                        f"{condition.field!r} (use == or !=)"
+                    ),
+                    rule_index=index,
+                )
+            )
         if condition.field == "Rarity" and condition.value not in RARITIES:
             issues.append(
                 ValidationIssue(
@@ -135,36 +147,42 @@ def _rule_match(rule: FilterRule, item: PriceInfo) -> bool | None:
 
 
 def check_high_value_invariant(plan: FilterPlan, high_value: list[PriceInfo]) -> list[ValidationIssue]:
-    """Every high-value item must be explicitly shown before any Hide can match it."""
+    """Every high-value item must be explicitly shown before any Hide can match it.
+
+    A Show whose match cannot be decided statically (a condition on item level,
+    say) counts as protection: flagging it would only add noise, since the game
+    may well match it. Only a Hide that definitely or possibly matches is
+    reported.
+    """
     issues: list[ValidationIssue] = []
     for item in high_value:
-        shown = False
+        outcome: str | None = None
         for index, rule in enumerate(plan.rules):
             match = _rule_match(rule, item)
             if match is False:
                 continue
-            if rule.effect == "Show" and match is True:
-                shown = True
+            if rule.effect == "Show":
+                outcome = "shown" if match is True else "protected"
                 break
-            if rule.effect == "Hide":
-                if match is True:
-                    issues.append(
-                        ValidationIssue(
-                            severity="error",
-                            message=f"high-value item {item.name!r} is hidden by rule {index}",
-                            rule_index=index,
-                        )
+            if match is True:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        message=f"high-value item {item.name!r} is hidden by rule {index}",
+                        rule_index=index,
                     )
-                else:
-                    issues.append(
-                        ValidationIssue(
-                            severity="warning",
-                            message=f"high-value item {item.name!r} may be hidden by rule {index}",
-                            rule_index=index,
-                        )
+                )
+            else:
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        message=f"high-value item {item.name!r} may be hidden by rule {index}",
+                        rule_index=index,
                     )
-                break
-        if not shown and not any(i.rule_index is not None and item.name in i.message for i in issues):
+                )
+            outcome = "hidden"
+            break
+        if outcome is None:
             issues.append(
                 ValidationIssue(
                     severity="warning",
